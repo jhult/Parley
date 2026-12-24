@@ -25,7 +25,7 @@ import XCTest
     func testAShareLinkOpensThePicker() throws {
         let app = launchDemo()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 5))
-        let name = "dev.cuza.Parley.share.uitest-\(UUID().uuidString)"
+        let name = "dev.cuza.Parley.share.\(UUID().uuidString)"
         let pasteboard = NSPasteboard(name: .init(name))
         pasteboard.clearContents()
         pasteboard.setString("From the share link", forType: .string)

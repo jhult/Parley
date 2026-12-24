@@ -65,7 +65,7 @@ import Testing
     /// The share sheet's extension hands over a pasteboard by name in a parley://share link: Parley reads it, frees it,
     /// and copies files the extension made (photos, pasted data) out of its container before it's cleaned up.
     @Test func aShareLinkReadsItsPasteboard() throws {
-        let name = "dev.cuza.Parley.share.test-\(UUID().uuidString)"
+        let name = "\(ShareHandOff.pasteboardPrefix).\(UUID().uuidString)"
         let pasteboard = NSPasteboard(name: .init(name))
         let container = FileManager.default.temporaryDirectory.appending(
             path: "Containers/dev.cuza.Parley.Share/Data/tmp")
@@ -81,5 +81,25 @@ import Testing
         #expect(
             Shared(link: URL(string: "parley://share")!) == nil
                 && Shared(link: URL(string: "https://chat.google.com/")!) == nil)
+    }
+    /// Release builds send `parley://`, Debug builds `parley-debug://`; both read the extension's pasteboard.
+    @Test func aShareLinkAcceptsBothBuildSchemes() throws {
+        for scheme in ["parley", "parley-debug"] {
+            let name = "\(ShareHandOff.pasteboardPrefix).\(UUID().uuidString)"
+            let pasteboard = NSPasteboard(name: .init(name))
+            pasteboard.clearContents()
+            pasteboard.setString("via \(scheme)", forType: .string)
+            let shared = try #require(Shared(link: URL(string: "\(scheme)://share?pasteboard=\(name)")!))
+            #expect(shared.text == "via \(scheme)")
+        }
+    }
+    /// Only `parley://` or `parley-debug://` and a pasteboard the extension named: another app's `parleyevil://` or a
+    /// guessed name reads nothing.
+    @Test func aShareLinkMustComeFromTheExtension() throws {
+        let name = "\(ShareHandOff.pasteboardPrefix).\(UUID().uuidString)"
+        #expect(Shared(link: URL(string: "parleyevil://share?pasteboard=\(name)")!) == nil)
+        #expect(Shared(link: URL(string: "parley://share?pasteboard=\(ShareHandOff.pasteboardPrefix)")!) == nil)
+        #expect(
+            Shared(link: URL(string: "parley://share?pasteboard=\(ShareHandOff.pasteboardPrefix).not-a-uuid")!) == nil)
     }
 }

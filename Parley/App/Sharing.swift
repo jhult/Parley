@@ -15,15 +15,17 @@ extension Shared {
         if text.isEmpty && files.isEmpty { return nil }
         self.init(text: text, files: files)
     }
-    /// The share sheet's hand-off, `parley://share?pasteboard=<name>`: the extension's pasteboard, read once and freed.
-    /// Files inside an app container (photos and data the extension wrote) are copied out first, since the extension's
-    /// container is cleaned up on its own schedule; files shared from Finder stay where they are.
+    /// The share sheet's hand-off, `parley://share?pasteboard=<name>` (Debug builds register and send
+    /// `parley-debug`): the extension's pasteboard, read once and freed. Files inside an app container (photos and data
+    /// the extension wrote) are copied out first, since the extension's container is cleaned up on its own schedule;
+    /// files shared from Finder stay where they are.
     init?(link: URL) {
-        guard link.scheme?.hasPrefix("parley") == true, link.host() == "share",
+        let schemes: Set<String> = ["parley", "parley-debug"]
+        guard let scheme = link.scheme?.lowercased(), schemes.contains(scheme), link.host() == "share",
             let name = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
                 $0.name == "pasteboard"
             })?.value,
-            name.hasPrefix(ShareHandOff.pasteboardPrefix)
+            ShareHandOff.isHandOff(name)
         else { return nil }
         let pasteboard = NSPasteboard(name: .init(name))
         defer { pasteboard.releaseGlobally() }

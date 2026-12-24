@@ -295,6 +295,19 @@ struct FormattingTests {
         #expect(message.text == "short")
         #expect(message.formatting == [TextStyleRange(style: .underline, start: 0, length: 5)])
     }
+    @Test func nonWebUrlMetadataStaysPlainText() throws {
+        let message = try map(
+            "file",
+            [
+                .with {
+                    $0.type = .url
+                    $0.startIndex = 0
+                    $0.length = 4
+                    $0.urlMetadata.url.url = "file:///etc/passwd"
+                }
+            ])
+        #expect(message.text == "file" && message.formatting.isEmpty)
+    }
     @Test func blockStylesMentionsAndLinks() throws {
         let link = Dynamite_Annotation.with {
             $0.type = .url

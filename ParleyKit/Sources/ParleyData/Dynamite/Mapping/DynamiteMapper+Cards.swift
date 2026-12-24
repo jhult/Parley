@@ -472,20 +472,31 @@ extension DynamiteMapper {
             else { return nil }
             return Card.MenuItem(title: item.text, link: link)
         }
-        guard let url = openLink(onClick) ?? (onClick.hasAction || disabled || !menu.isEmpty ? chat : nil) else {
+        let target = linkTarget(onClick)
+        let open = openLink(onClick)
+        let blocked = target != nil && open == nil
+        let url: URL
+        if let open {
+            url = open
+        } else if blocked, let target {
+            url = target  // kept, but disabled: a scheme Parley won't open isn't a button with no link
+        } else if onClick.hasAction || disabled || !menu.isEmpty, let chat {
+            url = chat
+        } else {
             return nil
         }
         let action =
-            onClick.hasAction && openLink(onClick) == nil
+            onClick.hasAction && !blocked && open == nil
             ? try? Dynamite_CardAction(serializedBytes: onClick.action) : nil
         let required = action.map { $0.allWidgetsAreRequired ? ["*"] : $0.requiredWidgets }.flatMap {
             $0.isEmpty ? nil : $0
         }
+        let isDisabled = disabled || blocked
         return Card.Link(
-            title: title, url: url, action: action != nil && !disabled ? onClick.action : nil,
-            disabled: disabled ? true : nil,
+            title: title, url: url, action: action != nil && !isDisabled ? onClick.action : nil,
+            disabled: isDisabled ? true : nil,
             menu: menu.isEmpty ? nil : menu, required: required,
-            dialog: action?.interaction == 1 && !disabled ? true : nil)
+            dialog: action?.interaction == 1 && !isDisabled ? true : nil)
     }
     /// SF Symbols for the Material Symbols apps' buttons name; nil for others (their picture is loaded instead).
     static func symbol(_ material: String) -> String? {
@@ -507,10 +518,16 @@ extension DynamiteMapper {
             "poll": "chart.bar",
         ][material]
     }
-    /// A card action's link: the original target, else Google's redirect. Nil for actions that need Google Chat.
-    static func openLink(_ onClick: Dynamite_CardOnClick) -> URL? {
+    /// The target a card action's link names, before checking its scheme.
+    private static func linkTarget(_ onClick: Dynamite_CardOnClick) -> URL? {
         guard onClick.hasOpenLink else { return nil }
         return URL(string: onClick.openLink.originalURL.isEmpty ? onClick.openLink.url : onClick.openLink.originalURL)
+    }
+    /// A card action's link: the original target, else Google's redirect. Nil for actions that need Google Chat or a
+    /// scheme a card may not open.
+    static func openLink(_ onClick: Dynamite_CardOnClick) -> URL? {
+        guard let url = linkTarget(onClick), url.isWebOrContactURL else { return nil }
+        return url
     }
     static func strippingTags(_ html: String) -> String {
         let breaks = html.replacingOccurrences(of: "<br>", with: "\n", options: .caseInsensitive)

@@ -42,9 +42,9 @@ extension DynamiteMapper {
         case .customEmojiMetadata(let metadata):  // one U+FFFD in the text
             return customEmoji(metadata.customEmoji).map { .customEmoji($0) }
         case .urlMetadata(let link):
-            return URL(string: link.url.url).map { .link($0) }
+            return URL(string: link.url.url).flatMap { $0.isWebOrContactURL ? .link($0) : nil }
         case .driveMetadata:  // a Drive file's chip in the text (its title): a link to the file, beside its card
-            guard let url = URL(string: annotation.interactionData.url.url), url.scheme == "https" else { return nil }
+            guard let url = URL(string: annotation.interactionData.url.url), url.isWebURL else { return nil }
             return .link(url)
         case .groupMetadata(let chip):  // a space or DM chip: drawn as Google Chat draws it, opening in place
             return DynamiteID.conversation(chip.groupID).map {

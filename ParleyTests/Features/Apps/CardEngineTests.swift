@@ -374,6 +374,123 @@ struct CardEngineTests {
     }
 }
 
+/// Card links: contact links stay clickable, blocked schemes stay drawn but disabled, and card text keeps web and
+/// contact links.
+struct CardLinkTests {
+    private static let vote = Wire.encoded(Dynamite_CardAction.with { $0.function = "vote" })
+    private func text(_ string: String) -> Dynamite_FormattedText {
+        .with { $0.segments = [.with { $0.run.text = string }] }
+    }
+    private func message(_ widgets: [Dynamite_CardWidget]) -> Dynamite_Message {
+        .with { built in
+            built.id.messageID = "m1"
+            built.id.parentID.topicID.topicID = "m1"
+            built.creator.userID.id = "bot1"
+            built.appAttachments = [
+                .with {
+                    $0.attachmentID = "c1"
+                    $0.card.sections = [.with { $0.widgets = widgets }]
+                }
+            ]
+        }
+    }
+    private func card(_ proto: Dynamite_Message) throws -> Card {
+        try #require(DynamiteMapper.message(proto, in: "space/s", selfID: "me", people: [:])?.attachments.first?.card)
+    }
+    private func gaps(_ proto: Dynamite_Message) -> [String] { MessageCoverage.gaps(proto, selfID: "me") }
+
+    /// A card's link is a web page or a contact link (`mailto:`, `tel:`): a crafted card can't hand `file:` or an app's
+    /// scheme to LaunchServices.
+    @Test func aCardsLinkMustBeAWebOrContactLink() {
+        func onClick(_ url: String) -> Dynamite_CardOnClick {
+            .with { $0.openLink = .with { $0.originalURL = url } }
+        }
+        #expect(DynamiteMapper.openLink(onClick("https://example.com/plan")) == URL(string: "https://example.com/plan"))
+        #expect(DynamiteMapper.openLink(onClick("http://example.com/plan")) == URL(string: "http://example.com/plan"))
+        #expect(DynamiteMapper.openLink(onClick("mailto:team@example.com")) == URL(string: "mailto:team@example.com"))
+        #expect(DynamiteMapper.openLink(onClick("tel:+15551234")) == URL(string: "tel:+15551234"))
+        #expect(DynamiteMapper.openLink(onClick("file:///etc/passwd")) == nil)
+        #expect(DynamiteMapper.openLink(onClick("smb://server/share")) == nil)
+    }
+    /// Buttons keep contact links working; one with a scheme Parley blocks stays drawn, disabled, even with an action.
+    @Test func aCardButtonKeepsContactLinksAndDisablesBlockedOnes() throws {
+        func button(_ link: String, label: String, action: Bool = false) -> Dynamite_CardButton {
+            .with { button in
+                button.textButton = .with {
+                    $0.label = text(label)
+                    $0.onClick.openLink = .with { $0.originalURL = link }
+                    if action { $0.onClick.action = Self.vote }
+                }
+            }
+        }
+        let proto = message([
+            .with {
+                $0.buttons = [
+                    button("mailto:team@example.com", label: "Mail"),
+                    button("tel:+15551234", label: "Call"),
+                    button("file:///etc/passwd", label: "Blocked"),
+                    button("smb://server/share", label: "Blocked Action", action: true),
+                ]
+            }
+        ])
+        guard case .links(let links)? = try card(proto).sections.first?.first else {
+            Issue.record("no buttons")
+            return
+        }
+        #expect(links.map(\.title) == ["Mail", "Call", "Blocked", "Blocked Action"])
+        #expect(
+            links.map(\.url) == [
+                URL(string: "mailto:team@example.com")!, URL(string: "tel:+15551234")!,
+                URL(string: "file:///etc/passwd")!, URL(string: "smb://server/share")!,
+            ])
+        #expect(links[0].disabled == nil && links[1].disabled == nil)
+        #expect(links[2].disabled == true && links[3].disabled == true && links[3].action == nil)
+        #expect(gaps(proto).isEmpty)
+    }
+    /// A card paragraph's links keep web pages and contact links; any other scheme stays plain text, whether HTML or
+    /// formatted runs.
+    @Test func cardTextKeepsWebAndContactLinks() throws {
+        func run(_ href: String) -> Dynamite_Message {
+            message([
+                .with {
+                    $0.textParagraph.text = .with {
+                        $0.segments = [
+                            .with {
+                                $0.run.text = "x"
+                                $0.link.text = "x"
+                                $0.link.href = href
+                            }
+                        ]
+                    }
+                }
+            ])
+        }
+        let html = message([.with { $0.textParagraph.text.html = "<a href=\"file:///etc/passwd\">x</a>" }])
+        guard case .text(let string, let formatting, _)? = try card(html).sections.first?.first else {
+            Issue.record("no text")
+            return
+        }
+        #expect(string == "x" && formatting.isEmpty)
+        let blocked = run("smb://server/share")
+        guard case .text(let blockedString, let blockedFormatting, _)? = try card(blocked).sections.first?.first else {
+            Issue.record("no blocked run text")
+            return
+        }
+        #expect(blockedString == "x" && blockedFormatting.isEmpty)
+        let contact = run("mailto:team@example.com")
+        guard case .text(let contactString, let contactFormatting, _)? = try card(contact).sections.first?.first else {
+            Issue.record("no contact run text")
+            return
+        }
+        #expect(contactString == "x")
+        #expect(
+            contactFormatting == [
+                TextStyleRange(style: .link(URL(string: "mailto:team@example.com")!), start: 0, length: 1)
+            ])
+        #expect(gaps(html).isEmpty && gaps(blocked).isEmpty && gaps(contact).isEmpty)
+    }
+}
+
 extension NetworkTests { @Suite struct CardEngineBackendTests: NetworkSuite {} }
 
 extension NetworkTests.CardEngineBackendTests {

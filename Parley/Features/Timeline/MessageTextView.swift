@@ -10,10 +10,11 @@ final class MessageTextView: NSTextView {
     var openChatLink: ((ChatLink, URL) async -> Bool)?  // Google Chat links open in Parley, not the browser
     override func clicked(onLink link: Any, at charIndex: Int) {
         let url = link as? URL ?? (link as? String).flatMap { URL(string: $0) }
-        guard let url, let chat = ChatLink(url), openChatLink != nil else {
-            return super.clicked(onLink: link, at: charIndex)
+        if let url, let chat = ChatLink(url), openChatLink != nil {
+            return open(chat, url, at: lastClick)
         }
-        open(chat, url, at: lastClick)
+        guard let url, url.isWebOrContactURL else { return }
+        super.clicked(onLink: url, at: charIndex)
     }
     /// Opens a Chat link in Parley; one this account can't open gets web's card where it was clicked, not the browser.
     private func open(_ chat: ChatLink, _ url: URL, at point: NSPoint) {

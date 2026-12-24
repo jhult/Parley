@@ -31,7 +31,9 @@ extension DynamiteMapper {
             for segment in formatted.segments {
                 if segment.hasLink {
                     let target = segment.link.originalHref.isEmpty ? segment.link.href : segment.link.originalHref
-                    add(segment.link.text, bold: bold, link: URL(string: target))
+                    add(
+                        segment.link.text, bold: bold,
+                        link: URL(string: target).flatMap { $0.isWebOrContactURL ? $0 : nil })
                     continue
                 }
                 let run = segment.run
@@ -116,7 +118,7 @@ extension DynamiteMapper {
                         links.append(
                             attributes.firstMatch(of: /href\s*=\s*["']([^"']+)["']/).flatMap {
                                 URL(string: DynamiteMapper.strippingTags(String($0.output.1)))
-                            })
+                            }.flatMap { $0.isWebOrContactURL ? $0 : nil })
                     }
                 default: open[name, default: 0] += closing ? -1 : 1
                 }

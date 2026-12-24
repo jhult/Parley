@@ -15,6 +15,12 @@ struct NativeMessageText: NSViewRepresentable {
     final class TextView: NSTextView {
         var passesClicks = false
         override func hitTest(_ point: NSPoint) -> NSView? { passesClicks ? nil : super.hitTest(point) }
+        /// A link in drawn text opens only when it is a web page or a contact link (`mailto:`, `tel:`).
+        override func clicked(onLink link: Any, at charIndex: Int) {
+            let url = link as? URL ?? (link as? String).flatMap { URL(string: $0) }
+            guard let url, url.isWebOrContactURL else { return }
+            super.clicked(onLink: url, at: charIndex)
+        }
     }
     func makeNSView(context: Context) -> TextView {
         let view = TextView(usingTextLayoutManager: false)  // TextKit 1, like `size(of:width:)`, so measured and drawn wrapping agree
