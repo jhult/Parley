@@ -17,9 +17,19 @@ extension NetworkTests.AuthStreamingTests {
         let auth = WebSessionAuthorizer(vault: try Self.storedSession(), session: AuthStubProtocol.session(exchange))
         let (stream, response) = try await auth.bytes(for: URLRequest(url: Self.channelURL))
         var body: [UInt8] = []
-        for try await byte in stream { body.append(byte) }
+        for try await chunk in stream { body += chunk }
         #expect(response.statusCode == 200 && body == Array("hello".utf8))
         #expect(exchange.requests.count == 4)
+    }
+    /// A realtime poll stays open after its first frame: the frame must reach the reader before the poll closes.
+    @Test(.timeLimit(.minutes(1))) func bytesYieldsAChunkBeforeThePollCloses() async throws {
+        let exchange = StubExchange([Self.xsrfReply, .init(data: Data("frame".utf8), hold: 2)])
+        let auth = WebSessionAuthorizer(vault: try Self.storedSession(), session: AuthStubProtocol.session(exchange))
+        let (stream, _) = try await auth.bytes(for: URLRequest(url: Self.channelURL))
+        let start = ContinuousClock.now
+        var iterator = stream.makeAsyncIterator()
+        #expect(try await iterator.next() == Data("frame".utf8))
+        #expect(ContinuousClock.now - start < .seconds(1))
     }
     @Test func bytesRefusesOtherHosts() async throws {
         let auth = WebSessionAuthorizer(

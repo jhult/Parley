@@ -8,8 +8,15 @@ import ParleyDomain
 protocol SessionImporter: Sendable {
     func signIn(cookies: [SessionCookie], userAgent: String) async throws
     func signOut() async throws
+    /// Whether a usable session is stored now.
+    func hasSession() async -> Bool
 }
-extension WebSessionAuthorizer: SessionImporter {}
+extension SessionImporter {
+    func hasSession() async -> Bool { false }
+}
+extension WebSessionAuthorizer: SessionImporter {
+    func hasSession() async -> Bool { hasStoredSession() }
+}
 
 /// Sign-in from the welcome screen or the expiry banner: opens the sign-in window, waits until
 /// Google Chat has loaded with a usable session, imports it and closes the window.
@@ -30,6 +37,13 @@ final class SignInFlow {
     @ObservationIgnored var now: () -> Date = { .now }
     @ObservationIgnored var pause: () async throws -> Void = { try await Task.sleep(for: .seconds(1.5)) }
     @ObservationIgnored private(set) var task: Task<Void, Never>?
+    @ObservationIgnored private var renewal: Task<WebCredentials, any Error>?
+    /// Bumped by a sign-out: an import or renewal that finishes afterwards must not restore the session.
+    @ObservationIgnored private var generation = 0
+    /// Identifies the current sign-in flow: a cancelled attempt must not clean up a session a newer flow owns.
+    @ObservationIgnored private var flowID = 0
+    /// Whether a session was stored before the running flow began: cancelling a re-sign-in must keep it.
+    @ObservationIgnored private var startedWithSession = false
     @ObservationIgnored private let browser: any SignInBrowser
     @ObservationIgnored private let importer: any SessionImporter
     @ObservationIgnored private var chatSince: Date?
@@ -41,6 +55,7 @@ final class SignInFlow {
 
     func start() {
         guard !busy else { return }
+        flowID += 1
         error = nil
         offerManual = false
         chatSince = nil
@@ -68,25 +83,42 @@ final class SignInFlow {
         guard let renewer, !busy else { return false }
         if !force, let lastRenewal, now().timeIntervalSince(lastRenewal) < Self.renewalSpacing { return false }
         lastRenewal = now()
+        let current = generation
         do {
-            let credentials = try await renewer.renew()
+            let renewing = Task { try await renewer.renew() }
+            renewal = renewing
+            let credentials = try await renewing.value
+            renewal = nil
+            guard current == generation else { return false }
             try await importer.signIn(cookies: credentials.cookies, userAgent: credentials.userAgent)
+            guard current == generation else {
+                try? await importer.signOut()  // signed out while the import finished
+                return false
+            }
+            startedWithSession = true
             authLog.notice("Session renewed silently")
             return true
         } catch {
+            renewal = nil
             authLog.notice("Silent renewal failed: \(Self.kind(error), privacy: .public)")
             return false
         }
     }
     /// Removes the stored session and the sign-in window's data; the caller returns the app to the welcome screen.
     func signOut() async throws {
+        generation += 1
+        renewal?.cancel()
+        renewal = nil
         cancel()
-        try await importer.signOut()
+        defer { phase = .idle }
+        // The browser's Google cookies go even when the Keychain is locked: a later sign-in starts from Google's page.
         await browser.forget()
-        phase = .idle
+        try await importer.signOut()
     }
 
     private func run() async {
+        startedWithSession = await importer.hasSession()
+        guard !Task.isCancelled else { return }
         do { try await browser.start() } catch {
             guard !Task.isCancelled else { return }
             return stop(error)
@@ -113,19 +145,32 @@ final class SignInFlow {
     }
     /// One capture and import; nil once signed in or when another attempt is already finishing.
     private func attempt() async -> Error? {
+        if browser.reachedChat { chatSince = chatSince ?? now() }
         do {
             let credentials = try await browser.captureSession()
             chatSince = chatSince ?? now()
             guard phase == .waiting else { return nil }
+            let current = generation
+            let flow = flowID
+            let hadSession = startedWithSession
             phase = .finishing
             do {
                 try await importer.signIn(cookies: credentials.cookies, userAgent: credentials.userAgent)
             } catch {
+                guard !(error is CancellationError) else {
+                    if phase == .finishing { phase = .waiting }
+                    return nil
+                }
                 authLog.notice("Sign-in: Google Chat refused the new session: \(Self.kind(error), privacy: .public)")
                 if phase == .finishing { phase = .waiting }
                 return error
             }
-            guard phase == .finishing else { return nil }  // cancelled meanwhile
+            guard phase == .finishing, current == generation, flow == flowID else {
+                // Cancelled while bootstrapping: remove only a session this flow created, never one that was already
+                // stored or one a newer flow now owns.
+                if !hadSession, flow == flowID || phase == .idle { try? await importer.signOut() }
+                return nil
+            }
             browser.close()
             error = nil
             offerManual = false

@@ -79,6 +79,27 @@ extension NetworkTests.AuthCookieUpdateTests {
             ))
         #expect(merged == [Self.sid])
     }
+    /// A cookie Google sets for its bare domain is the session's too: one allowlist, dot or no dot.
+    @Test func setCookieForGooglesBareDomainIsStored() {
+        let merged = SessionCookie.merging([Self.sid], from: Self.response("NID=2; Domain=google.com; Path=/"))
+        #expect(merged.map(\.name) == ["SID", "NID"])
+    }
+    /// The Keychain is the shared source of truth: another process (`--mcp`) may replace the session between requests.
+    @Test func requestsUseTheSessionStoredNow() async throws {
+        let vault = try Self.stored([Self.sid])
+        let newer = SessionCookie(
+            name: "SID", value: "new-session", domain: ".google.com", path: "/", secure: true, expires: -1)
+        let exchange = StubExchange([
+            Self.xsrfReply, .init(), .init(headers: ["Set-Cookie": "NID=2; Domain=.google.com; Path=/"]),
+        ])
+        let auth = WebSessionAuthorizer(vault: vault, session: AuthStubProtocol.session(exchange))
+        _ = try await auth.data(for: URLRequest(url: Self.apiURL))
+        vault.write(try JSONEncoder().encode(WebCredentials(cookies: [newer], userAgent: "TestAgent/1")))
+        _ = try await auth.data(for: URLRequest(url: Self.apiURL))
+        #expect(exchange.requests.last?.value(forHTTPHeaderField: "Cookie") == "SID=new-session")
+        #expect(try vault.cookies().first { $0.name == "SID" }?.value == "new-session")
+        #expect(try vault.cookies().contains { $0.name == "NID" })
+    }
     @Test func rpcSetCookieIsPersistedOncePerChange() async throws {
         let vault = try Self.stored([Self.sid, Self.sidcc])
         let rotate = StubExchange.Reply(headers: [
